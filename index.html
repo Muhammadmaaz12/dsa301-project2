@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whoop Mobile Dashboard</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #f5f7fa;
+      display: flex;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .phone {
+      width: 390px;
+      background: white;
+      border-radius: 24px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+      overflow: hidden;
+      padding: 20px;
+    }
+
+    h1 {
+      font-size: 22px;
+      margin: 0 0 6px 0;
+    }
+
+    .subtitle {
+      color: #666;
+      font-size: 13px;
+      margin-bottom: 18px;
+    }
+
+    .cards {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .card {
+      flex: 1;
+      background: #f0f4f8;
+      border-radius: 16px;
+      padding: 14px;
+    }
+
+    .card-title {
+      font-size: 12px;
+      color: #666;
+      margin-bottom: 8px;
+    }
+
+    .card-value {
+      font-size: 26px;
+      font-weight: bold;
+    }
+
+    .section-title {
+      font-size: 15px;
+      font-weight: bold;
+      margin: 18px 0 10px 0;
+    }
+
+    svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .axis text {
+      font-size: 11px;
+      fill: #555;
+    }
+
+    .axis path,
+    .axis line {
+      stroke: #ccc;
+    }
+  </style>
+</head>
+<body>
+  <div class="phone">
+    <h1>Whoop Health Overview</h1>
+    <div class="subtitle">Mobile dashboard based on daily fitness data</div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-title">Avg Recovery</div>
+        <div class="card-value" id="recoveryValue">--</div>
+      </div>
+      <div class="card">
+        <div class="card-title">Avg Strain</div>
+        <div class="card-value" id="strainValue">--</div>
+      </div>
+    </div>
+
+    <div class="section-title">Recovery vs Strain by Day</div>
+    <svg id="lineChart" viewBox="0 0 350 220"></svg>
+
+    <div class="section-title">Average Sleep Stages</div>
+    <svg id="barChart" viewBox="0 0 350 220"></svg>
+  </div>
+
+  <script>
+    const fileName = "whoop_fitness_dataset_100k.csv";
+
+    d3.csv(fileName, d3.autoType).then(data => {
+      console.log("CSV loaded successfully");
+      console.log(data[0]);
+
+      const filtered = data.filter(d =>
+        d.recovery_score != null &&
+        d.day_strain != null &&
+        d.light_sleep_hours != null &&
+        d.rem_sleep_hours != null &&
+        d.deep_sleep_hours != null &&
+        d.day_of_week != null
+      );
+
+      console.log("Filtered rows:", filtered.length);
+
+      const avgRecovery = d3.mean(filtered, d => d.recovery_score);
+      const avgStrain = d3.mean(filtered, d => d.day_strain);
+
+      d3.select("#recoveryValue").text(avgRecovery != null ? avgRecovery.toFixed(1) : "N/A");
+      d3.select("#strainValue").text(avgStrain != null ? avgStrain.toFixed(1) : "N/A");
+
+      const dayOrder = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+      const dayData = d3.rollups(
+        filtered,
+        v => ({
+          recovery: d3.mean(v, d => d.recovery_score),
+          strain: d3.mean(v, d => d.day_strain)
+        }),
+        d => d.day_of_week
+      )
+      .map(([day, values]) => ({
+        day,
+        recovery: values.recovery,
+        strain: values.strain
+      }))
+      .filter(d => dayOrder.includes(d.day))
+      .sort((a, b) => dayOrder.indexOf(a.day) - dayOrder.indexOf(b.day));
+
+      drawLineChart(dayData);
+      drawBarChart(filtered);
+    }).catch(error => {
+      console.error("Error loading CSV:", error);
+      alert("CSV could not be loaded. Check filename and file location.");
+    });
+
+    function drawLineChart(data) {
+      const svg = d3.select("#lineChart");
+      svg.selectAll("*").remove();
+
+      const width = 350;
+      const height = 220;
+      const margin = { top: 20, right: 20, bottom: 40, left: 40 };
+
+      const x = d3.scalePoint()
+        .domain(data.map(d => d.day))
+        .range([margin.left, width - margin.right]);
+
+      const y = d3.scaleLinear()
+        .domain([0, d3.max(data, d => Math.max(d.recovery, d.strain)) + 10])
+        .nice()
+        .range([height - margin.bottom, margin.top]);
+
+      const lineRecovery = d3.line()
+        .x(d => x(d.day))
+        .y(d => y(d.recovery));
+
+      const lineStrain = d3.line()
+        .x(d => x(d.day))
+        .y(d => y(d.strain));
+
+      svg.append("g")
+        .attr("class", "axis")
+        .attr("transform", `translate(0,${height - margin.bottom})`)
+        .call(d3.axisBottom(x));
+
+      svg.append("g")
+        .attr("class", "axis")
+        .attr("transform", `translate(${margin.left},0)`)
+        .call(d3.axisLeft(y));
+
+      svg.append("path")
+        .datum(data)
+        .attr("fill", "none")
+        .attr("stroke", "#1f77b4")
+        .attr("stroke-width", 2.5)
+        .attr("d", lineRecovery);
+
+      svg.append("path")
+        .datum(data)
+        .attr("fill", "none")
+        .attr("stroke", "#ff7f0e")
+        .attr("stroke-width", 2.5)
+        .attr("d", lineStrain);
+
+      svg.selectAll(".recovery-dot")
+        .data(data)
+        .enter()
+        .append("circle")
+        .attr("cx", d => x(d.day))
+        .attr("cy", d => y(d.recovery))
+        .attr("r", 3.5)
+        .attr("fill", "#1f77b4");
+
+      svg.selectAll(".strain-dot")
+        .data(data)
+        .enter()
+        .append("circle")
+        .attr("cx", d => x(d.day))
+        .attr("cy", d => y(d.strain))
+        .attr("r", 3.5)
+        .attr("fill", "#ff7f0e");
+
+      svg.append("text")
+        .attr("x", 45)
+        .attr("y", 18)
+        .style("font-size", "12px")
+        .attr("fill", "#1f77b4")
+        .text("● Recovery");
+
+      svg.append("text")
+        .attr("x", 135)
+        .attr("y", 18)
+        .style("font-size", "12px")
+        .attr("fill", "#ff7f0e")
+        .text("● Strain");
+    }
+
+    function drawBarChart(data) {
+      const svg = d3.select("#barChart");
+      svg.selectAll("*").remove();
+
+      const width = 350;
+      const height = 220;
+      const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+
+      const sleepData = [
+        { stage: "Light", value: d3.mean(data, d => d.light_sleep_hours) },
+        { stage: "REM", value: d3.mean(data, d => d.rem_sleep_hours) },
+        { stage: "Deep", value: d3.mean(data, d => d.deep_sleep_hours) }
+      ];
+
+      const x = d3.scaleBand()
+        .domain(sleepData.map(d => d.stage))
+        .range([margin.left, width - margin.right])
+        .padding(0.3);
+
+      const y = d3.scaleLinear()
+        .domain([0, d3.max(sleepData, d => d.value) + 1])
+        .nice()
+        .range([height - margin.bottom, margin.top]);
+
+      svg.append("g")
+        .attr("class", "axis")
+        .attr("transform", `translate(0,${height - margin.bottom})`)
+        .call(d3.axisBottom(x));
+
+      svg.append("g")
+        .attr("class", "axis")
+        .attr("transform", `translate(${margin.left},0)`)
+        .call(d3.axisLeft(y));
+
+      svg.selectAll("rect")
+        .data(sleepData)
+        .enter()
+        .append("rect")
+        .attr("x", d => x(d.stage))
+        .attr("y", d => y(d.value))
+        .attr("width", x.bandwidth())
+        .attr("height", d => height - margin.bottom - y(d.value))
+        .attr("rx", 8)
+        .attr("fill", "#4c78a8");
+
+      svg.selectAll(".bar-label")
+        .data(sleepData)
+        .enter()
+        .append("text")
+        .attr("x", d => x(d.stage) + x.bandwidth() / 2)
+        .attr("y", d => y(d.value) - 6)
+        .attr("text-anchor", "middle")
+        .attr("font-size", "11px")
+        .text(d => d.value.toFixed(1) + "h");
+    }
+  </script>
+</body>
+</html>
